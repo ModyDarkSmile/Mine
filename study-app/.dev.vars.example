@@ -1,0 +1,4 @@
+# كود سري طويل (8 حروف أو أكثر) لأول دخول لولي الأمر
+SETUP_CODE=
+# مفتاح Claude API من https://platform.claude.com
+ANTHROPIC_API_KEY=
