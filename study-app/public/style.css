@@ -38,7 +38,8 @@ section{margin-bottom:32px}section>.head{display:flex;justify-content:space-betw
 .tag{display:inline-block;font-size:13px;font-weight:600;border-radius:7px;padding:1px 9px;background:var(--c,var(--act));color:#fff}
 .list{display:grid;gap:10px}
 .item{display:block;width:100%;text-align:start;background:var(--soft);border-radius:14px;padding:14px 16px}
-.item.new{background:var(--pink)}
+.item.new{background:var(--pink)}.item .btn:not(.main,.sun,.pink){background:var(--bg)}.item .okmark{unicode-bidi:isolate}
+label .row{flex-wrap:nowrap}
 .item .row{justify-content:space-between}
 .days{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin-bottom:18px;padding:3px}
 .days button{flex:none;min-width:62px;padding:8px 6px;border-radius:12px;background:var(--soft);line-height:1.4;font-size:14px}.days button b{display:block;font-size:19px}.days button[aria-pressed=true]{background:var(--act);color:var(--on)}
