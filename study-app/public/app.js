@@ -15,7 +15,7 @@ function h(tag, props, ...kids) {
     else if (k in e && k !== 'list' && k !== 'form') e[k] = v;
     else e.setAttribute(k, v === true ? '' : v);
   }
-  e.append(...kids.flat(3).filter(x => x != null && x !== false));
+  e.append(...kids.flat(Infinity).filter(x => x != null && x !== false));
   return e;
 }
 const btn = (text, onclick, cls = '', props) => h('button', { type: 'button', className: 'btn ' + cls, onclick, ...props }, text);
@@ -342,14 +342,24 @@ function newPage() {
   }, 'main');
   sheet('صفحة جديدة', [h('label', {}, 'المادة', sub), h('h3', {}, 'صوّري الصفحة (لحد ٣ صور)'), h('p', { className: 'dim' }, 'الموبايل فوق الصفحة بالظبط، في نور كويس. صفحة الكتاب بس، من غير وشوش أو بيانات شخصية.'), pic.node, h('label', {}, 'أو اكتبي نص الدرس', text), go]);
 }
+// The parent's side of a summarised page: questions to ask out loud, answers hidden until tapped.
+function together(p) {
+  const last = attemptsOf(p.id).at(-1), rs = last ? resultsOf(last) : [];
+  return [h('h2', {}, 'أسئلة تذاكروها مع بعض'), last && h('p', { className: 'dim' }, `حلتهم لوحدها: ${n(scoreOf(last).right)} من ${n(scoreOf(last).total)}`), p.data.questions.map((q, i) => {
+    const wrong = rs.find(x => x.i === i)?.ok === false, ans = h('div', { hidden: true, className: 'list' }, h('p', { className: 'okmark wsp' }, q.type === 'mcq' ? q.options[q.answer] : q.model), q.why && h('p', { className: 'dim wsp' }, q.why));
+    return h('div', { className: 'item list' + (wrong ? ' new' : '') }, h('p', { className: 'wsp' }, h('b', {}, q.q)), wrong && h('span', { className: 'againmark small' }, 'غلطت فيه، ابدأوا بيه'), q.type === 'mcq' && h('ul', { className: 'sum' }, q.options.map(o => h('li', {}, o))), btn('إظهار الإجابة', e => { ans.hidden = !ans.hidden; e.target.textContent = ans.hidden ? 'إظهار الإجابة' : 'إخفاء الإجابة'; }), ans);
+  })];
+}
 function pageView(p) {
   const d = p.data;
+  if (isParent()) local.set('seen', { ...seen(), [p.id]: Date.now() });
   sheet(d.title, [h('div', {}, tag(d.subject)), h('h2', {}, 'الملخص'), h('ul', { className: 'sum' }, d.summary.map(x => h('li', {}, x))), d.terms.length ? [h('h2', {}, 'كلمات مهمة'), h('dl', {}, d.terms.map(t => h('div', { className: 'item' }, h('dt', {}, t.term), h('dd', {}, t.meaning))))] : '',
     h('p', { className: 'dim' }, 'الملخص والأسئلة من عمل برنامج ذكاء اصطناعي وممكن يغلط. لو حاجة مختلفة عن الكتاب، الكتاب هو الصح.'),
-    isParent() ? btn('اعمل منها امتحان', () => quizForm(null, { title: d.title, subject: d.subject, date: today(), minutes: 15, questions: structuredClone(d.questions) }), 'main') : [btn(`اختبري نفسك: ${n(d.questions.length)} أسئلة`, () => runQuiz(p, listOf(p), 'practice'), 'main'), btn('مش فاهمة حاجة فيها', () => newPost('stuck', { subject: d.subject, text: d.title + ': ', photos: d.photos }), 'pink')],
+    isParent() ? [together(p), btn('اعمل منها امتحان', () => quizForm(null, { title: d.title, subject: d.subject, date: today(), minutes: 15, questions: structuredClone(d.questions) }), 'main'), btn(`ابعت لـ${student()} سؤال عن الصفحة`, () => newPost('ask', { subject: d.subject, text: d.title + ': ', photos: d.photos }), 'pink')] : [btn(`اختبري نفسك: ${n(d.questions.length)} أسئلة`, () => runQuiz(p, listOf(p), 'practice'), 'main'), btn('مش فاهمة حاجة فيها', () => newPost('stuck', { subject: d.subject, text: d.title + ': ', photos: d.photos }), 'pink')],
     photos(d.photos, id => viewPhoto(id))]);
 }
-const pageItem = p => { const a = attemptsOf(p.id).at(-1), s = a && scoreOf(a); return h('button', { type: 'button', className: 'item', onclick: () => pageView(p) }, h('div', { className: 'row' }, h('span', {}, tag(p.data.subject), ' ', h('b', {}, p.data.title)), h('span', { className: 'dim' }, when(p.data.at))), h('div', { className: 'dim' }, s ? `آخر اختبار: ${n(s.right)} من ${n(s.total)}` : 'لسه ما اتحلتش أسئلتها')); };
+const newPageFor = p => isParent() && !seen()[p.id];
+const pageItem = p => { const a = attemptsOf(p.id).at(-1), s = a && scoreOf(a); return h('button', { type: 'button', className: 'item' + (newPageFor(p) ? ' new' : ''), onclick: () => pageView(p) }, h('div', { className: 'row' }, h('span', {}, tag(p.data.subject), ' ', h('b', {}, p.data.title)), h('span', { className: 'dim' }, when(p.data.at))), h('div', { className: 'dim' }, s ? `آخر اختبار: ${n(s.right)} من ${n(s.total)}` : 'لسه ما اتحلتش أسئلتها')); };
 
 /* ---------- screens ---------- */
 const section = (title, action, ...body) => h('section', {}, h('div', { className: 'head' }, h('h2', {}, title), action), ...body);
@@ -359,11 +369,12 @@ const VIEWS = {
   parent: {
     today: ['النهارده', () => {
       const wait = all('post').filter(needsParent), grade = all('attempt').filter(needsGrade), t = tasksOn(today());
-      const solo = [...all('page'), ...all('attempt')].filter(i => i.data.at > Date.now() - 3 * 864e5).sort((a, b) => b.data.at - a.data.at).slice(0, 6);
+      const pages = all('page').reverse(), solo = all('attempt').filter(i => i.data.at > Date.now() - 3 * 864e5).sort((a, b) => b.data.at - a.data.at).slice(0, 6);
       return [wait.length || grade.length ? section('مستني ردك', null, list([...wait.map(postItem), ...grade.map(a => h('button', { type: 'button', className: 'item new', onclick: () => result(a) }, h('b', {}, a.data.title), h('div', { className: 'dim' }, 'إجابات مقالية محتاجة تصحيح')))])) : '',
         section('خطة النهارده', btn('مهمة جديدة', () => taskForm(null, today())), t.length ? route(t) : empty('مفيش مهام للنهارده. ضيف أول مهمة.')),
-        section('ذاكرت إيه لوحدها', null, solo.length ? list(solo.map(i => i.kind === 'page' ? pageItem(i) : h('button', { type: 'button', className: 'item', onclick: () => result(i) }, h('b', {}, i.data.title), h('div', { className: 'dim' }, `${{ exam: 'امتحان', practice: 'اختبرت نفسها', review: 'مراجعة' }[i.data.kind]} · ${n(scoreOf(i).right)} من ${n(scoreOf(i).total)} · ${when(i.data.at)}`)))) : empty('أي صفحة تلخصها أو اختبار تحله هيظهر هنا.'))];
-    }, () => all('post').filter(needsParent).length + all('attempt').filter(needsGrade).length],
+        section('صفحات تذاكروها مع بعض', pages.length > 4 ? btn('كل الصفحات', () => sheet('كل الصفحات', list(pages.map(pageItem)))) : null, pages.length ? list(pages.slice(0, 4).map(pageItem)) : empty(`لما ${student()} تصوّر صفحة وتلخصها، الملخص والأسئلة هيظهروا هنا.`)),
+        section('حلت إيه', null, solo.length ? list(solo.map(i => h('button', { type: 'button', className: 'item', onclick: () => result(i) }, h('b', {}, i.data.title), h('div', { className: 'dim' }, `${{ exam: 'امتحان', practice: 'اختبرت نفسها', review: 'مراجعة' }[i.data.kind]} · ${n(scoreOf(i).right)} من ${n(scoreOf(i).total)} · ${when(i.data.at)}`)))) : empty('نتايج الاختبارات والمراجعة هتظهر هنا.'))];
+    }, () => all('post').filter(needsParent).length + all('attempt').filter(needsGrade).length + all('page').filter(newPageFor).length],
     plan: ['الخطة', () => {
       const days = Array.from({ length: 17 }, (_, i) => addDays(today(), i - 3)), t = tasksOn(planDay);
       return [h('div', { className: 'days' }, days.map(d => h('button', { type: 'button', 'aria-pressed': d === planDay, className: tasksOn(d).length ? 'has' : '', onclick: () => { planDay = d; render(); } }, fmt(dayDate(d), { weekday: 'short' }), h('b', {}, n(dayDate(d).getDate())), h('i')))),
@@ -416,14 +427,46 @@ function render() {
   $('#top').replaceChildren(h('div', { className: 'wrap' }, h('div', { className: 'bar' }, h('div', {}, h('h1', {}, isParent() ? `يوم ${student()}` : `أهلاً يا ${student()}`), h('p', { className: 'sub' }, t.length ? `خلص ${n(done)} من ${n(t.length)} النهارده` : fmt(new Date(), { weekday: 'long', day: 'numeric', month: 'long' }), st > 1 ? ` · أيام مذاكرة ورا بعض: ${n(st)}` : '')), h('button', { type: 'button', className: 'gear', onclick: settings }, 'الإعدادات')), hero(done, t.length)));
   const off = live && state.status === 'off' ? h('p', { className: 'empty', style: 'margin-bottom:18px' }, `مفيش اتصال. كله محفوظ هنا${S.pending() ? ` وهيتبعت لما النت يرجع (${n(S.pending())})` : ''}.`) : '';
   $('#main').className = 'wrap';
-  $('#main').replaceChildren(...[off, ...views[tab][1]()].filter(Boolean));
+  $('#main').replaceChildren(...[off, tab === 'today' ? pushCard() : '', ...views[tab][1]()].filter(Boolean));
   $('#tabs').replaceChildren(...Object.entries(views).map(([k, [label, , count]]) => { const c = count?.(); return h('button', { type: 'button', 'aria-current': k === tab ? 'page' : null, onclick: () => { tab = k; render(); scrollTo(0, 0); } }, label, c ? h('span', { className: 'badge' }, n(c)) : ''); }));
   const sel = $('.days [aria-pressed=true]'); if (sel) sel.parentNode.scrollLeft = sel.offsetLeft - sel.parentNode.clientWidth / 2 + 30;
+}
+
+/* ---------- notifications ---------- */
+const canPush = () => live && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function subscribe() {
+  const reg = await navigator.serviceWorker.ready, { key } = await S.api('push');
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && String(new Uint8Array(sub.options.applicationServerKey || [])) !== String(bytes(key))) { await sub.unsubscribe(); sub = null; }
+  sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) });
+  await S.api('push', { endpoint: sub.endpoint });
+}
+async function pushOn() {
+  if (await Notification.requestPermission() !== 'granted') { toast('الإشعارات مقفولة. افتحها من إعدادات الموقع في Chrome.'); return render(); }
+  try { await subscribe(); local.set('push', true); toast('الإشعارات اشتغلت.'); } catch (e) { toast(e.status ? e.message : 'ما قدرناش نشغل الإشعارات. جرب تاني والنت شغال.'); }
+  render();
+}
+async function pushOff() {
+  const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  if (sub) { await S.api('push', { endpoint: sub.endpoint, off: true }).catch(() => {}); await sub.unsubscribe(); }
+  local.set('push', false); toast('الإشعارات اتقفلت على الموبايل ده.');
+}
+const pushActive = () => canPush() && Notification.permission === 'granted' && local.get('push') === true;
+const pushCard = () => canPush() && Notification.permission === 'default' && local.get('push') == null
+  ? h('section', { className: 'item' }, h('b', {}, 'تحب التطبيق ينبهك بالجديد؟'), h('p', { className: 'dim', style: 'margin-bottom:10px' }, isParent() ? 'لما توصل صورة حل أو سؤال أو صفحة متلخصة.' : 'لما توصل مهمة أو امتحان أو رد.'), h('div', { className: 'row' }, btn('شغّل الإشعارات', pushOn, 'main'), btn('مش دلوقتي', () => { local.set('push', false); render(); }))) : '';
+function pushSettings() {
+  if (!live) return [];
+  const on = pushActive();
+  return [h('h2', {}, 'الإشعارات'), !canPush() ? h('p', { className: 'dim' }, 'المتصفح ده مش بيدعم الإشعارات. افتح التطبيق من Chrome.')
+    : Notification.permission === 'denied' ? h('p', { className: 'dim' }, 'الإشعارات ممنوعة للموقع ده. افتحها من إعدادات الموقع في Chrome وارجع هنا.')
+    : h('div', { className: 'row' }, on ? [btn('ابعت إشعار تجربة', async () => { try { const r = await S.api('push/test', {}); toast(r.sent ? 'اتبعت. المفروض يوصل خلال ثواني.' : 'ما اتبعتش. اقفل الإشعارات وشغلها تاني.'); } catch (e) { toast(e.message); } }), btn('اقفل الإشعارات', async () => { await pushOff(); closeSheet(); })] : btn('شغّل الإشعارات', async () => { await pushOn(); closeSheet(); }, 'main'))];
 }
 
 /* ---------- settings and first run ---------- */
 async function settings() {
   const parts = [];
+  const push = pushSettings();
   if (isParent()) {
     const name = h('input', { id: 'f-name', value: one('settings')?.data.student || student() }), cor = h('input', { id: 'f-corner', type: 'checkbox', checked: cornerOn() });
     parts.push(h('label', {}, 'اسم البنت في التطبيق', name), h('label', { className: 'row' }, h('span', { className: 'row' }, cor, 'ركن المذاكرة لوحدها (تلخيص الصفحات) مفتوح')), btn('حفظ', async () => { await put('settings', { student: name.value.trim() || 'البنت', corner: cor.checked }, 'settings'); closeSheet(); toast('اتحفظ.'); }, 'main'));
@@ -435,6 +478,7 @@ async function settings() {
       drawDev();
     }
   }
+  parts.push(...push);
   if (!live) parts.push(h('h2', {}, 'التجربة'), btn('رجّع بيانات المثال من الأول', () => ask('مسح التجربة', 'كل اللي اتضاف في التجربة هيتمسح.', 'امسح وابدأ', async () => { await S.reset(); await seed(); closeSheet(); }, 'bad')), server && btn('الدخول بكود', () => { stack.length = 0; dlg.close(); welcome(); }, 'main'));
   else parts.push(h('p', { className: 'dim' }, state.status === 'ok' ? 'كله متزامن.' : 'مستني الاتصال بالسيرفر.'));
   sheet('الإعدادات', parts);
@@ -491,7 +535,7 @@ async function seed() {
 S.onChange(() => { if (dlg.open) stack.at(-1)?.refresh?.(); else render(); });
 (async () => {
   const mode = local.get('mode');
-  if (mode === 'live') { live = true; server = true; await S.open('live'); render(); S.sync(); }
+  if (mode === 'live') { live = true; server = true; await S.open('live'); tab = new URLSearchParams(location.search).get('tab') || 'today'; render(); S.sync(); if (pushActive()) subscribe().catch(() => {}); }
   else {
     server = await S.health();
     if (server && mode !== 'demo') return welcome();
@@ -500,7 +544,17 @@ S.onChange(() => { if (dlg.open) stack.at(-1)?.refresh?.(); else render(); });
   }
 })();
 // Outside the start-up above: it must also run for someone who joins with a code on this visit.
-const poll = () => { if (live && document.visibilityState === 'visible') S.sync(); };
+const poll = async () => {
+  if (!live || document.visibilityState !== 'visible') return;
+  await S.sync();
+  if (state.stale && !dlg.open && !S.pending()) location.reload(); // a new version is live
+};
+try {
+  navigator.serviceWorker?.addEventListener('message', e => {
+    if (e.data?.tab && !dlg.open && live) { tab = e.data.tab; render(); }
+    poll();
+  });
+} catch {} // blocked inside sandboxed previews
 setInterval(poll, 15000);
 document.addEventListener('visibilitychange', poll); addEventListener('online', poll);
 try { if (location.protocol === 'https:' || location.hostname === 'localhost') navigator.serviceWorker?.register('sw.js').catch(() => {}); } catch {} // blocked inside sandboxed previews

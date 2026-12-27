@@ -1,7 +1,8 @@
 // Local-first store: every screen reads from here; sync runs behind it when a server is connected.
 let db, mode = 'demo', token = null, busy = false, again = false;
 export const items = new Map();
-export const state = { role: 'parent', name: '', status: 'local', ai: true };
+export const state = { role: 'parent', name: '', status: 'local', stale: false };
+let version = null;
 const subs = new Set(), mem = { items: new Map(), blobs: new Map(), kv: new Map() };
 export const onChange = f => subs.add(f);
 const tell = () => subs.forEach(f => f());
@@ -125,6 +126,8 @@ async function pull() {
   let changed = false;
   for (;;) {
     const d = await api('sync?since=' + (await kv.get('seq') || 0));
+    if (version && d.version && version !== d.version) state.stale = true;
+    version ||= d.version;
     for (const r of d.items) {
       const mine = items.get(r.id);
       if (!(mine?.dirty && mine.updated > r.updated)) {

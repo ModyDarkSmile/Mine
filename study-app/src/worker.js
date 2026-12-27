@@ -1,4 +1,5 @@
 import { study } from './ai.js';
+import { keys, notify, describe, validEndpoint } from './push.js';
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS devices (hash TEXT PRIMARY KEY, id TEXT, role TEXT, name TEXT, created INTEGER)`,
@@ -6,6 +7,9 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, kind TEXT, role TEXT, data TEXT, updated INTEGER, seq INTEGER)`,
   `CREATE INDEX IF NOT EXISTS items_seq ON items (seq)`,
   `CREATE TABLE IF NOT EXISTS blobs (id TEXT PRIMARY KEY, type TEXT, body BLOB, created INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)`,
+  `CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, device TEXT, created INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY, device TEXT, text TEXT, tab TEXT, created INTEGER)`,
   `CREATE TABLE IF NOT EXISTS counters (key TEXT PRIMARY KEY, n INTEGER, created INTEGER)`,
 ];
 const PARENT = ['task', 'post', 'reply', 'quiz', 'grade', 'settings', 'page', 'attempt', 'done'];
@@ -42,10 +46,10 @@ async function join(req, env) {
   return json({ token, role, name: who });
 }
 
-async function saveItems(req, env, me) {
+async function saveItems(req, env, me, ctx) {
   const { items } = await req.json();
   if (!Array.isArray(items) || items.length > 50) return fail(400, 'bad items');
-  const saved = [], refused = [];
+  const saved = [], refused = [], fresh = [];
   for (const it of items) {
     const body = JSON.stringify(it?.data ?? null);
     const allowed = me.role === 'parent' ? PARENT : STUDENT;
@@ -60,7 +64,11 @@ async function saveItems(req, env, me) {
        ON CONFLICT(id) DO UPDATE SET data = ?4, updated = ?5, seq = (SELECT MAX(seq) + 1 FROM items) WHERE excluded.updated >= items.updated`)
       .bind(it.id, it.kind, me.role, data, Math.min(it.updated, Date.now() + 6e4)).run();
     saved.push(it.id);
+    if (!old && !it.data?.gone) fresh.push(it);
   }
+  const notes = new Map(); // one line per kind, however many items arrived together
+  for (const it of fresh) if (!notes.has(it.kind)) { const n = describe(it.kind, it.data, me, fresh.filter(x => x.kind === it.kind).length); if (n) notes.set(it.kind, n); }
+  ctx.waitUntil(notify(env.DB, new URL(req.url).origin, { role: me.role === 'parent' ? 'student' : 'parent' }, [...notes.values()]).catch(e => console.error('notify', e?.message)));
   return json({ saved, refused });
 }
 
@@ -79,7 +87,7 @@ async function ai(req, env, me) {
   return json(await study(env, { mode, subject: b.subject, count: b.count, text: b.text, images }));
 }
 
-async function api(req, env, path) {
+async function api(req, env, path, ctx) {
   if (path === 'health') return json({ app: 'mozakra-sawa', ai: !!env.ANTHROPIC_API_KEY });
   await init(env.DB);
   const m = req.method;
@@ -93,9 +101,9 @@ async function api(req, env, path) {
   if (path === 'sync' && m === 'GET') {
     const since = +new URL(req.url).searchParams.get('since') || 0;
     const { results } = await env.DB.prepare(`SELECT * FROM items WHERE seq > ? ORDER BY seq LIMIT 200`).bind(since).all();
-    return json({ role: me.role, name: me.name, more: results.length === 200, items: results.map(r => ({ ...r, data: JSON.parse(r.data) })) });
+    return json({ role: me.role, name: me.name, version: env.VERSION?.id || '', more: results.length === 200, items: results.map(r => ({ ...r, data: JSON.parse(r.data) })) });
   }
-  if (path === 'items' && m === 'POST') return saveItems(req, env, me);
+  if (path === 'items' && m === 'POST') return saveItems(req, env, me, ctx);
   if (path === 'ai' && m === 'POST') return ai(req, env, me);
 
   if (path.startsWith('blob/')) {
@@ -116,6 +124,20 @@ async function api(req, env, path) {
     }
   }
 
+  if (path === 'push' && m === 'GET') return json({ key: (await keys(env.DB)).pub });
+  if (path === 'push' && m === 'POST') {
+    const { endpoint, off } = await req.json();
+    if (typeof endpoint !== 'string' || !validEndpoint(endpoint, env.PUSH_TEST_ORIGIN)) return fail(400, 'المتصفح ده مش مدعوم للإشعارات.');
+    if (off) await env.DB.prepare(`DELETE FROM subs WHERE endpoint = ? AND device = ?`).bind(endpoint, me.id).run();
+    else await env.DB.prepare(`INSERT INTO subs VALUES (?1, ?2, ?3) ON CONFLICT(endpoint) DO UPDATE SET device = ?2`).bind(endpoint, me.id, Date.now()).run();
+    return json({ ok: true });
+  }
+  if (path === 'push/test' && m === 'POST') return json({ sent: await notify(env.DB, new URL(req.url).origin, { device: me.id }, [{ text: 'الإشعارات شغالة', tab: 'today' }]) });
+  if (path === 'notices' && m === 'POST') {
+    const { results } = await env.DB.prepare(`DELETE FROM notices WHERE device = ? RETURNING id, text, tab`).bind(me.id).all();
+    return json({ notices: results.sort((a, b) => a.id - b.id) });
+  }
+
   if (path === 'invite' && m === 'POST' && parent) {
     const { role } = await req.json();
     if (!['parent', 'student'].includes(role)) return fail(400, 'bad role');
@@ -129,17 +151,17 @@ async function api(req, env, path) {
   }
   if (path === 'devices/remove' && m === 'POST' && parent) {
     const { id } = await req.json();
-    await env.DB.prepare(`DELETE FROM devices WHERE id = ?`).bind(String(id)).run();
+    await env.DB.batch(['devices WHERE id', 'subs WHERE device', 'notices WHERE device'].map(q => env.DB.prepare(`DELETE FROM ${q} = ?`).bind(String(id))));
     return json({ ok: true });
   }
   return fail(404, 'مش موجود.');
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const { pathname } = new URL(req.url);
     if (!pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
-    try { return await api(req, env, pathname.slice(5)); }
+    try { return await api(req, env, pathname.slice(5), ctx); }
     catch (e) {
       if (e instanceof SyntaxError) return fail(400, 'bad json');
       console.error('api error', pathname, e?.message);
@@ -151,6 +173,7 @@ export default {
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM blobs WHERE created < ?`).bind(Date.now() - 60 * DAY),
       env.DB.prepare(`DELETE FROM invites WHERE expires < ?`).bind(Date.now()),
+      env.DB.prepare(`DELETE FROM notices WHERE created < ?`).bind(Date.now() - 7 * DAY),
       env.DB.prepare(`DELETE FROM counters WHERE created < ?`).bind(Date.now() - 3 * DAY),
     ]);
   },
