@@ -127,7 +127,7 @@ async function pull() {
   for (;;) {
     const d = await api('sync?since=' + (await kv.get('seq') || 0));
     if (version && d.version && version !== d.version) state.stale = true;
-    version ||= d.version;
+    state.version = version ||= d.version;
     for (const r of d.items) {
       const mine = items.get(r.id);
       if (!(mine?.dirty && mine.updated > r.updated)) {

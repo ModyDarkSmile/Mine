@@ -480,7 +480,7 @@ async function settings() {
   }
   parts.push(...push);
   if (!live) parts.push(h('h2', {}, 'التجربة'), btn('رجّع بيانات المثال من الأول', () => ask('مسح التجربة', 'كل اللي اتضاف في التجربة هيتمسح.', 'امسح وابدأ', async () => { await S.reset(); await seed(); closeSheet(); }, 'bad')), server && btn('الدخول بكود', () => { stack.length = 0; dlg.close(); welcome(); }, 'main'));
-  else parts.push(h('p', { className: 'dim' }, state.status === 'ok' ? 'كله متزامن.' : 'مستني الاتصال بالسيرفر.'));
+  else parts.push(h('p', { className: 'dim' }, state.status === 'ok' ? 'كله متزامن.' + (state.version ? ' النسخة: ' + state.version.slice(0, 8) : '') : 'مستني الاتصال بالسيرفر.'));
   sheet('الإعدادات', parts);
 }
 function welcome() {
